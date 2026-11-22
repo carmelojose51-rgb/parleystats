@@ -5,7 +5,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from concurrent.futures import ThreadPoolExecutor, as_completed
 TOKEN = os.environ.get('FOOTBALL_DATA_API_TOKEN')
 ALLOWED_ORIGINS = {x.strip() for x in os.environ.get('ALLOWED_ORIGINS', 'https://carmelojose51-rgb.github.io,http://localhost:8080,http://127.0.0.1:8080').split(',') if x.strip()}
-RATE_LIMITS = {'/api/analyze': 12, '/api/fixture': 60, '/api/teams': 60, '/api/competitions': 30, '/api/upcoming': 30, '/api/today': 30, '/api/matches': 60}
+RATE_LIMITS = {'/api/analyze': 12, '/api/fixture': 60, '/api/teams': 60, '/api/competitions': 30, '/api/upcoming': 30, '/api/today': 30, '/api/matches': 60, '/api/standings': 12}
 RATE_WINDOW = {}
 RATE_LOCK = threading.Lock()
 BASE = 'https://api.football-data.org/v4'
@@ -174,6 +174,7 @@ GOAL_LOCK=threading.RLock()
 GOAL_QUOTA={'date':None,'used':0,'remaining':None,'reset':None,'known':False}
 
 def goal_cache_ttl(path,params):
+    if path.startswith('/standings/'):return 21600
     if path=='/leagues':return 21600
     if path.endswith('/teams'):return 21600
     if '/teams/' in path and path.endswith('/fixtures'):return 180
@@ -212,6 +213,42 @@ def goal_api(path,params=None,force=False):
         # Conservatively retain the request in the local budget: uncertain responses may count.
         raise
 
+def standings_positions(competition_id):
+    competition_id=str(competition_id or '')
+    if goal_prefix(competition_id):
+        league_id=goal_raw(competition_id)
+        if league_id not in GOAL_LEAGUES or league_id in BETSSON_HIDDEN_GOAL_IDS:return None
+        rows=goal_api('/standings/'+urllib.parse.quote(league_id,safe='')).get('data',[])
+        if not isinstance(rows,list):return None
+        all_positions={}; stages={}
+        for row in rows:
+            team_id=str(row.get('teamId') or (row.get('team') or {}).get('id') or '')
+            try:position=int(row.get('overallLeaguePosition'))
+            except (ValueError,TypeError):continue
+            if not team_id or position<1:continue
+            stage=str(row.get('fkStageKey') or '')
+            all_positions.setdefault(team_id,set()).add(position)
+            if stage:stages.setdefault(stage,{}).setdefault(team_id,set()).add(position)
+        unique=lambda positions:{team:next(iter(values)) for team,values in positions.items() if len(values)==1}
+        return {'positions':unique(all_positions),'stages':{stage:unique(table) for stage,table in stages.items()}}
+    if not competition_id.isdigit():return None
+    data=api('/competitions/%s/standings'%urllib.parse.quote(competition_id,safe=''))
+    tables=data.get('standings',[])
+    if not isinstance(tables,list):return None
+    totals=[table for table in tables if table.get('type')=='TOTAL']
+    all_positions={};stages={}
+    for table in totals:
+        for row in table.get('table',[]):
+            team_id=str((row.get('team') or {}).get('id') or '')
+            try:position=int(row.get('position'))
+            except (ValueError,TypeError):continue
+            if not team_id or position<1:continue
+            all_positions.setdefault(team_id,set()).add(position)
+            stage=str(table.get('stage') or '')
+            if stage:stages.setdefault(stage,{}).setdefault(team_id,set()).add(position)
+    unique=lambda positions:{team:next(iter(values)) for team,values in positions.items() if len(values)==1}
+    return {'positions':unique(all_positions),'stages':{stage:unique(table) for stage,table in stages.items()}}
+
 def goal_prefix(value):return str(value or '').startswith('goal:')
 def goal_raw(value):return str(value or '')[5:] if goal_prefix(value) else str(value or '')
 def goal_normalize_match(m):
@@ -228,7 +265,7 @@ def goal_normalize_match(m):
     aid='goal:'+str(m.get('awayTeamId') or away.get('id') or '')
     dt=m.get('kickoffUtc') or (str(m.get('matchDate',''))+'T'+str(m.get('matchTime','00:00'))+':00Z')
     label=league.get('name') or m.get('leagueName') or 'Liga'
-    return {'id':m.get('id'),'status':status,'utcDate':dt,'homeTeam':{'id':hid,'name':m.get('homeTeamName') or home.get('name') or 'Local','crest':m.get('teamHomeBadge') or home.get('badge') or ''},'awayTeam':{'id':aid,'name':m.get('awayTeamName') or away.get('name') or 'Visitante','crest':m.get('teamAwayBadge') or away.get('badge') or ''},'competition':{'id':'goal:'+league_id,'code':'goal:'+str(league.get('apiId') or ''),'name':label,'area':{'name':league.get('country') or m.get('countryName') or ''}},'area':{'name':league.get('country') or m.get('countryName') or ''},'score':{'winner':None,'duration':'REGULAR','fullTime':{'home':hg,'away':ag},'halfTime':{'home':hh,'away':ah}},'minute':m.get('matchElapsed'),'source':'GOAL API'}
+    return {'id':m.get('id'),'status':status,'utcDate':dt,'homeTeam':{'id':hid,'name':m.get('homeTeamName') or home.get('name') or 'Local','crest':m.get('teamHomeBadge') or home.get('badge') or ''},'awayTeam':{'id':aid,'name':m.get('awayTeamName') or away.get('name') or 'Visitante','crest':m.get('teamAwayBadge') or away.get('badge') or ''},'competition':{'id':'goal:'+league_id,'code':'goal:'+str(league.get('apiId') or ''),'name':label,'area':{'name':league.get('country') or m.get('countryName') or ''}},'area':{'name':league.get('country') or m.get('countryName') or ''},'score':{'winner':None,'duration':'REGULAR','fullTime':{'home':hg,'away':ag},'halfTime':{'home':hh,'away':ah}},'minute':m.get('matchElapsed'),'stageKey':str(m.get('fkStageKey') or ''),'source':'GOAL API'}
 
 def goal_competitions():
     rows=[]
@@ -320,6 +357,8 @@ def colombia_local_date(utc_value):
         return None
 def fd_cache_ttl(path, params):
     params=params or {}
+    if path.endswith('/standings'):
+        return 21600
     if path=='/competitions' or path.endswith('/teams'):
         return 900
     if '/matches' in path:
@@ -446,6 +485,21 @@ class Handler(SimpleHTTPRequestHandler):
                     self.send_json(goal_teams(league_id)); return
                 if not competition.isdigit(): self.send_json({'error':'Competición no válida.'},400); return
                 self.send_json(api('/competitions/%s/teams'%competition)); return
+            if p.path=='/api/standings':
+                raw=q.get('competitions',[''])[0]
+                competitions=list(dict.fromkeys(x.strip() for x in raw.split(',') if x.strip()))[:80]
+                result={}; goal_count=0
+                for competition_id in competitions:
+                    if goal_prefix(competition_id):
+                        if goal_count>=30:
+                            result[competition_id]={'available':False,'positions':{}}; continue
+                        goal_count+=1
+                    try:
+                        positions=standings_positions(competition_id)
+                        result[competition_id]={'available':positions is not None,**(positions or {'positions':{},'stages':{}})}
+                    except Exception:
+                        result[competition_id]={'available':False,'positions':{}}
+                self.send_json({'standings':result,'count':len(result)}); return
             if p.path=='/api/matches':
                 if q.get('refresh',['0'])[0]=='1':
                     self.send_json(live_data(force=True)); return
