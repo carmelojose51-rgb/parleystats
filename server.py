@@ -172,6 +172,8 @@ GOAL_LOCAL_BUDGET=800
 GOAL_CACHE={}
 GOAL_LOCK=threading.RLock()
 GOAL_QUOTA={'date':None,'used':0,'remaining':None,'reset':None,'known':False}
+STANDINGS_BUDGET={'date':None,'used':0}
+STANDINGS_DAILY_LIMIT=50
 
 def goal_cache_ttl(path,params):
     if path.startswith('/standings/'):return 21600
@@ -196,6 +198,12 @@ def goal_api(path,params=None,force=False):
         if cached and now-cached[0]<ttl:return cached[1]
         if GOAL_QUOTA['known'] and (GOAL_QUOTA['used']>=GOAL_LOCAL_BUDGET or (GOAL_QUOTA['remaining'] is not None and GOAL_QUOTA['remaining']<=GOAL_DAILY_RESERVE)):
             raise RuntimeError('GOAL API alcanzó el umbral preventivo de consultas diarias; se conserva la cuota restante')
+        if path.startswith('/standings/'):
+            if not GOAL_QUOTA['known']:raise RuntimeError('Cuota GOAL desconocida; no se consultan posiciones')
+            quota_day=datetime.fromtimestamp(GOAL_QUOTA.get('reset') or now,timezone.utc).date().isoformat()
+            if STANDINGS_BUDGET['date']!=quota_day:STANDINGS_BUDGET.update(date=quota_day,used=0)
+            if STANDINGS_BUDGET['used']>=STANDINGS_DAILY_LIMIT:raise RuntimeError('Límite preventivo de consultas de posiciones')
+            STANDINGS_BUDGET['used']+=1
         GOAL_QUOTA['used']+=1
     url=GOAL_BASE+path
     if params:url+='?'+urllib.parse.urlencode(params)
