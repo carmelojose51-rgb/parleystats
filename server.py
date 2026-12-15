@@ -164,6 +164,60 @@ GOAL_LEAGUES={
     'cmr77dvua00a8rx06s1sytscc':{'apiId':'273','name':'Second League B','country':'Russia'},
 }
 BETSSON_HIDDEN_GOAL_IDS={'cmr77dvtd009erx06h8rn5zru','cmr77dvtd009hrx06bys03xaz','cmr77dvxw00earx06esy4oem6','cmr77dvvi00axrx06sjsji50a'}
+USER_HIDDEN_GOAL_IDS={
+    'cmr77dwl600l9rx06k6u4zx60',
+    'cmr77dx9n00t7rx06xn1yyux7',
+    'cmr77dvw600b9rx06euixf818',
+    'cmr77dvw600bbrx06rmb6ee0h',
+    'cmr77dx0200p5rx066psribbn',
+    'cmr77dvtd0098rx06ocrb4lit',
+    'cmr77dvtd009arx06r01ub8mw',
+    'cmr77dvjm005crx06q7yo5093',
+    'cmr77dwpr00mwrx063m9vbhjq',
+    'cmr77dwu700nhrx06tim1qnw5',
+    'cmr77dwca00ilrx06jmjey2ig',
+    'cmr77dwca00ikrx06cf0v2gih',
+    'cmr77dxi400w7rx06lxedeerx',
+    'cmr77dwli00lfrx06n4jjveg8',
+    'cmr77dxc700uarx06ui7ayv2e',
+    'cmr77dw9200gmrx06o9tqq555',
+    'cmr77dw9200gsrx06wxmagx8o',
+    'cmr77dwj200korx0664b8h5mq',
+    'cmr77dwj200kprx06pf3v3g9j',
+    'cmr77dvsf008orx064ksccykp',
+    'cmr77dwd000iurx06wwusub10',
+    'cmr77dw5m00fzrx06o9ws0wqz',
+    'cmr77dw6e00g5rx06ai7a4owy',
+    'cmr77dx1r00porx06tvpfwl68',
+    'cmr77dxgg00vqrx06ufcdpoei',
+    'cmr77dxae00tgrx06wansed1u',
+    'cmr77dx6300r7rx06cupwh420',
+    'cmr77dx6300r8rx06q7izzmnr',
+    'cmr49zld10004p407pro8z6up',
+    'cmr77dwbn00i9rx06526cm2s7',
+    'cmr77dwbn00i7rx06ll8ra8w3',
+    'cmr77dwae00hjrx061fdxl3eb',
+    'cmr77dx7h00rxrx061056aesh',
+    'cmr77dwjp00kwrx06plbjknnn',
+    'cmr77dx9b00t1rx06yrhxo12z',
+    'cmr77dx9b00t3rx06r8k9c374',
+    'cmr77dwk900l2rx06i99xreez',
+    'cmr77dwgp00k5rx06ngnyuofo',
+    'cmr77dx2t00q2rx06gam3mjad',
+    'cmr77dx3200q5rx061z6mf2q2',
+    'cmr77dx3200q6rx06fcpcukwd',
+    'cmr77dvr4007orx06xi4ehckz',
+    'cmr77dxbp00u4rx069v76fl73',
+    'cmr77dxg200vmrx06xqb9o9dx',
+    'cmr77dvit0057rx06s7xypict',
+    'cmr77dvit0056rx06kaf7kyjd',
+    'cmr77dwgb00jxrx067wx4esvl',
+    'cmr77dwgb00k2rx06b3vu93ne',
+    'cmr77dxbb00u0rx06vqu9f3rk',
+    'cmr77dxg800vorx064qptijld',
+    'cmr77dxjj00wprx06nwoi6iti'
+}
+HIDDEN_GOAL_IDS=BETSSON_HIDDEN_GOAL_IDS|USER_HIDDEN_GOAL_IDS
 GOAL_LEAGUE_ID='cmr77dvv600aprx06o7y7lnfu'
 GOAL_LEAGUE_API_ID='120'
 GOAL_LEAGUE_LABEL='Liga BetPlay (GOAL API)'
@@ -225,7 +279,7 @@ def standings_positions(competition_id):
     competition_id=str(competition_id or '')
     if goal_prefix(competition_id):
         league_id=goal_raw(competition_id)
-        if league_id not in GOAL_LEAGUES or league_id in BETSSON_HIDDEN_GOAL_IDS:return None
+        if league_id not in GOAL_LEAGUES or league_id in HIDDEN_GOAL_IDS:return None
         rows=goal_api('/standings/'+urllib.parse.quote(league_id,safe='')).get('data',[])
         if not isinstance(rows,list):return None
         all_positions={}; stages={}
@@ -482,14 +536,14 @@ class Handler(SimpleHTTPRequestHandler):
             if p.path.startswith('/api/') and not self.rate_allowed(p.path):
                 self.send_json({'error':'Límite temporal de consultas alcanzado. Intenta nuevamente en un minuto.'},429); return
             if p.path=='/api/competitions':
-                data=api('/competitions'); comps=list(data.get('competitions',[])); comps.extend(goal_competitions()['competitions']); by_id={c.get('id'):c for c in comps if c.get('id')}; hidden={'goal:'+x for x in BETSSON_HIDDEN_GOAL_IDS}; data['competitions']=[c for cid,c in by_id.items() if cid not in hidden]; self.send_json(data); return
+                data=api('/competitions'); comps=list(data.get('competitions',[])); comps.extend(goal_competitions()['competitions']); by_id={c.get('id'):c for c in comps if c.get('id')}; hidden={'goal:'+x for x in HIDDEN_GOAL_IDS}; data['competitions']=[c for cid,c in by_id.items() if cid not in hidden]; data['count']=len(data['competitions']); self.send_json(data); return
             if p.path=='/api/goal-quota':
                 self.send_json({'source':'GOAL API','limit':1000,'remaining':GOAL_QUOTA.get('remaining'),'appRequests':GOAL_QUOTA.get('used',0),'reserve':GOAL_DAILY_RESERVE,'enabled':bool(GOAL_TOKEN),'quotaKnown':GOAL_QUOTA.get('known',False),'resetsAt':GOAL_QUOTA.get('reset')}); return
             if p.path=='/api/teams':
                 competition=q.get('competition',[''])[0]
                 if goal_prefix(competition):
                     league_id=goal_raw(competition)
-                    if league_id not in GOAL_LEAGUES or league_id in BETSSON_HIDDEN_GOAL_IDS:self.send_json({'error':'Liga GOAL no habilitada.'},400); return
+                    if league_id not in GOAL_LEAGUES or league_id in HIDDEN_GOAL_IDS:self.send_json({'error':'Liga GOAL no habilitada.'},400); return
                     self.send_json(goal_teams(league_id)); return
                 if not competition.isdigit(): self.send_json({'error':'Competición no válida.'},400); return
                 self.send_json(api('/competitions/%s/teams'%competition)); return
@@ -583,7 +637,7 @@ class Handler(SimpleHTTPRequestHandler):
                 # Las páginas van en serie para que la cuota reportada se actualice
                 # antes de solicitar otra y nunca se consuma la reserva preventiva.
                 goal_incomplete=False
-                enabled_goal_ids=set(GOAL_LEAGUES)-BETSSON_HIDDEN_GOAL_IDS
+                enabled_goal_ids=set(GOAL_LEAGUES)-HIDDEN_GOAL_IDS
                 utc_days=[(start_date+timedelta(days=i)).isoformat() for i in range(days+1)]
                 def fetch_goal_date(day):
                     found=[]; offset=0; total=None
@@ -651,7 +705,7 @@ class Handler(SimpleHTTPRequestHandler):
                 try:
                     existing={str(m.get('id')) for m in data.get('matches',[])}
                     for league_id in GOAL_LEAGUES:
-                        if league_id in BETSSON_HIDDEN_GOAL_IDS:continue
+                        if league_id in HIDDEN_GOAL_IDS:continue
                         gd=goal_api('/leagues/'+league_id+'/fixtures',{'limit':100,'offset':0}).get('data',[])
                         for gm in gd:
                             if str(gm.get('leagueId'))!=league_id:continue
@@ -668,7 +722,7 @@ class Handler(SimpleHTTPRequestHandler):
                 competition=str(q.get('competition',[''])[0] or '')
                 if goal_prefix(competition):
                     league_id=goal_raw(competition)
-                    if league_id not in GOAL_LEAGUES or league_id in BETSSON_HIDDEN_GOAL_IDS or not (goal_prefix(raw_home) and goal_prefix(raw_away)):
+                    if league_id not in GOAL_LEAGUES or league_id in HIDDEN_GOAL_IDS or not (goal_prefix(raw_home) and goal_prefix(raw_away)):
                         self.send_json({'fixture':None,'date':target,'source':'GOAL API'}); return
                     fixture=goal_find_fixture(raw_home,raw_away,target,league_id,force=q.get('refresh',['0'])[0]=='1')
                     self.send_json({'fixture':fixture,'date':target,'source':'GOAL API'}); return
@@ -694,7 +748,7 @@ class Handler(SimpleHTTPRequestHandler):
                 raw_home=q.get('home',[''])[0]; raw_away=q.get('away',[''])[0]; target=q.get('date',[None])[0]; competition_id=str(q.get('competition',[''])[0] or '')
                 if goal_prefix(competition_id):
                     league_id=goal_raw(competition_id)
-                    if league_id not in GOAL_LEAGUES or league_id in BETSSON_HIDDEN_GOAL_IDS or not (goal_prefix(raw_home) and goal_prefix(raw_away)):
+                    if league_id not in GOAL_LEAGUES or league_id in HIDDEN_GOAL_IDS or not (goal_prefix(raw_home) and goal_prefix(raw_away)):
                         self.send_json({'error':'Los equipos no corresponden a la liga seleccionada.'},400); return
                     self.send_json(goal_analysis(raw_home,raw_away,target,league_id)); return
                 home=int(raw_home); away=int(raw_away); home_name=q.get('homeName',[''])[0]; away_name=q.get('awayName',[''])[0]
