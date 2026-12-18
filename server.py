@@ -360,13 +360,42 @@ def goal_recent_history(team_id, league_id, opponent_id=None, target=None):
     return [goal_normalize_match(m) for m in rows[:10]]
 
 def goal_find_fixture(home_id,away_id,target,league_id,force=False):
-    page=goal_api('/leagues/'+league_id+'/fixtures',{'limit':100,'offset':0},force=force).get('data',[])
-    for m in page:
-        if str(m.get('leagueId'))!=str(league_id):continue
-        if str(m.get('homeTeamId'))!=goal_raw(home_id) or str(m.get('awayTeamId'))!=goal_raw(away_id):continue
+    # Mis análisis actualiza resultados con esta búsqueda. Revisar solo la
+    # primera página de la liga dejaba partidos terminados como pendientes
+    # cuando el encuentro ya no estaba entre los primeros 100 resultados.
+    # Primero se busca por fecha UTC alrededor del día local colombiano y,
+    # como respaldo, se pagina el listado completo de la liga.
+    def matches_teams(m):
+        return str(m.get('leagueId'))==str(league_id) and str(m.get('homeTeamId'))==goal_raw(home_id) and str(m.get('awayTeamId'))==goal_raw(away_id)
+    def matches_target(m):
+        if not target:return True
         dt=m.get('kickoffUtc') or (str(m.get('matchDate',''))+'T00:00:00Z')
-        if target and colombia_local_date(dt)!=target:continue
-        return goal_normalize_match(m)
+        return colombia_local_date(dt)==target
+    if target:
+        try:target_date=date.fromisoformat(target)
+        except ValueError:target_date=None
+        if target_date:
+            for day_delta in (0,1):
+                utc_day=(target_date+timedelta(days=day_delta)).isoformat();offset=0;total=None
+                while total is None or offset<total:
+                    try:resp=goal_api('/fixtures/date/'+utc_day,{'limit':100,'offset':offset},force=force)
+                    except Exception:break
+                    page=resp.get('data',[])
+                    for m in page:
+                        if matches_teams(m) and matches_target(m):return goal_normalize_match(m)
+                    pagination=resp.get('pagination') or {}
+                    try:total=int(pagination.get('total',len(page)))
+                    except (ValueError,TypeError):total=len(page)
+                    if not page or len(page)<100:break
+                    offset+=len(page)
+    offset=0
+    while offset<1000:
+        try:page=goal_api('/leagues/'+league_id+'/fixtures',{'limit':100,'offset':offset},force=force).get('data',[])
+        except Exception:break
+        for m in page:
+            if matches_teams(m) and matches_target(m):return goal_normalize_match(m)
+        if not page or len(page)<100:break
+        offset+=100
     return None
 
 def goal_analysis(home_id,away_id,target,league_id):
